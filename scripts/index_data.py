@@ -1,8 +1,5 @@
 import json
-import sys
 import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 import numpy as np
 import faiss
 from openai import OpenAI
@@ -18,7 +15,7 @@ def load_corpus(filepath="data/corpus.json"):
         return json.load(f)
 
 # Step 2: Chunk with metadata
-def chunk_text(text, chunk_size=500, overlap=100):
+def chunk_text(text, chunk_size=800, overlap=100):
     chunks = []
     start = 0
     while start < len(text):
@@ -26,7 +23,7 @@ def chunk_text(text, chunk_size=500, overlap=100):
         start += chunk_size - overlap
     return chunks
 
-def chunk_corpus(corpus, chunk_size=500, overlap=100):
+def chunk_corpus(corpus, chunk_size=800, overlap=100):
     chunks = []
     for entry in corpus:
         text_chunks = chunk_text(entry["text"], chunk_size, overlap)
