@@ -1,9 +1,4 @@
-"""Mock frontend runner for RAG Regulators UI.
-
-This standalone script launches the Gradio chat UI with a mock response engine,
-so the interface can be previewed without requiring OpenAI credentials or an
-existing FAISS index.
-"""
+"""Gradio 3.x frontend for RAG Regulators — backed by the real FAISS + OpenAI pipeline."""
 
 import os
 import sys
@@ -13,6 +8,7 @@ sys.path.insert(0, PROJECT_ROOT)
 os.chdir(PROJECT_ROOT)
 
 import gradio as gr
+from scripts.query_rag import load_index_and_chunks, build_bm25, retrieve, generate_answer
 
 APP_TITLE = "⚖️ RAG Regulators"
 EXAMPLE_QUESTIONS = [
@@ -22,13 +18,18 @@ EXAMPLE_QUESTIONS = [
     "How do the fines compare between the EU AI Act and GDPR?",
 ]
 
+# Load index and chunks once at startup (no API call needed)
+print("Loading FAISS index and chunks...")
+INDEX, CHUNKS = load_index_and_chunks()
+BM25 = build_bm25(CHUNKS)
+print(f"✅ Loaded {len(CHUNKS)} chunks — hybrid retrieval ready.")
 
-def format_sources(results: list[dict]) -> str:
-    """Return a mock markdown-formatted source block."""
+
+def format_sources(results: list) -> str:
+    """Return a markdown-formatted source block."""
     if not results:
         return ""
-
-    lines = ["", "---", "📚 **Sources**"]
+    lines = ["\n\n---\n📚 **Sources**"]
     for r in results:
         lines.append(
             f"- **{r['source']}** — page {r['page']} "
@@ -37,21 +38,16 @@ def format_sources(results: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def mock_chat(message: str, history: list) -> tuple[list[dict], str]:
-    """Return a mocked chat reply and keep the message history."""
-    reply = (
-        "This is a mock response to preview the UI. "
-        "The real RAG answer would appear here once the backend is connected."
-    )
-    mock_sources = [
-        {"source": "EU AI Act", "page": 12, "score": 0.92},
-        {"source": "GDPR", "page": 7, "score": 0.83},
-    ]
-    reply_text = reply + format_sources(mock_sources)
-    history = history + [
-        {"role": "user", "content": message},
-        {"role": "assistant", "content": reply_text},
-    ]
+def rag_chat(message: str, history: list):
+    """Run the real RAG pipeline; history is list of [user, assistant] pairs (gradio 3)."""
+    if not message.strip():
+        return history, ""
+
+    results = retrieve(message, INDEX, CHUNKS, bm25=BM25, k=8)
+    answer = generate_answer(message, results)
+    reply_text = answer + format_sources(results)
+
+    history = history + [[message, reply_text]]
     return history, ""
 
 
@@ -76,7 +72,7 @@ theme = gr.themes.Soft(
 
 
 def build_ui() -> gr.Blocks:
-    with gr.Blocks(title=APP_TITLE) as demo:
+    with gr.Blocks(title=APP_TITLE, theme=theme) as demo:
         gr.HTML("""
         <div style="
             display:flex; align-items:center; gap:14px;
@@ -103,7 +99,6 @@ def build_ui() -> gr.Blocks:
                 None,
                 "https://em-content.zobj.net/source/twitter/376/balance-scale_2696-fe0f.png",
             ),
-            render_markdown=True,
         )
 
         with gr.Row():
@@ -125,15 +120,15 @@ def build_ui() -> gr.Blocks:
 
         gr.HTML("""
         <p style="text-align:center; font-size:0.78rem; color:#94a3b8; margin-top:12px;">
-            Answers shown are mocked for UI preview only.
+            Powered by FAISS + OpenAI gpt-4o-mini · RAG Regulators Team
         </p>
         """)
 
-        send_btn.click(mock_chat, [msg_box, chatbot], [chatbot, msg_box])
-        msg_box.submit(mock_chat, [msg_box, chatbot], [chatbot, msg_box])
+        send_btn.click(rag_chat, [msg_box, chatbot], [chatbot, msg_box])
+        msg_box.submit(rag_chat, [msg_box, chatbot], [chatbot, msg_box])
 
     return demo
 
 
 if __name__ == "__main__":
-    build_ui().launch(theme=theme)
+    build_ui().launch(server_name="127.0.0.1", server_port=7860)
