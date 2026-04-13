@@ -211,3 +211,6 @@ data/
 
 # OS specific files
 .DS_Store
+
+# Cost tracker
+cost_tracker.json
