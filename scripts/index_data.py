@@ -15,7 +15,7 @@ def load_corpus(filepath="data/corpus.json"):
         return json.load(f)
 
 # Step 2: Chunk with metadata
-def chunk_text(text, chunk_size=800, overlap=100):
+def chunk_text(text, chunk_size=500, overlap=100):
     chunks = []
     start = 0
     while start < len(text):
@@ -23,7 +23,7 @@ def chunk_text(text, chunk_size=800, overlap=100):
         start += chunk_size - overlap
     return chunks
 
-def chunk_corpus(corpus, chunk_size=800, overlap=100):
+def chunk_corpus(corpus, chunk_size=500, overlap=100):
     chunks = []
     for entry in corpus:
         text_chunks = chunk_text(entry["text"], chunk_size, overlap)
@@ -69,7 +69,7 @@ def main():
     dimension = vectors.shape[1]
     index = faiss.IndexFlatIP(dimension)
     faiss.normalize_L2(vectors)
-    index.add(vectors)
+    index.add(vectors) # type: ignore
     
     print("Saving index and chunks...")
     faiss.write_index(index, "data/my_index.faiss")

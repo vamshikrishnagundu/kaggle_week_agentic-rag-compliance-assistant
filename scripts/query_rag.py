@@ -2,9 +2,10 @@ import json
 import os
 import re
 import time
+from typing import Any
 import numpy as np
 import faiss
-from rank_bm25 import BM25Okapi
+from rank_bm25 import BM25Okapi  # type: ignore[import-untyped]
 from openai import OpenAI, RateLimitError, APIError
 from dotenv import load_dotenv
 from scripts.cost_tracker import track_cost
@@ -74,17 +75,96 @@ def _reciprocal_rank_fusion(faiss_ranked, bm25_ranked, k=60):
     return sorted(rrf_scores.items(), key=lambda x: x[1], reverse=True)
 
 
-def retrieve(query, index, chunks, bm25=None, k=8):
+def _rerank_chunks_llm(query: str, chunks: list, top_n: int) -> list:
+    """
+    Re-rank retrieved chunks using GPT (listwise approach).
+
+    Sends all candidates to GPT with numbered labels; GPT returns a
+    comma-separated list of indices ordered most → least relevant.
+    Costs ~1–2k tokens on gpt-4o-mini per query.
+    Falls back to original order if the API call fails.
+    """
+    numbered_passages = "\n\n".join(
+        f"[{i}] {chunk['text'][:400]}"
+        for i, chunk in enumerate(chunks)
+    )
+    messages: list[Any] = [
+        {
+            "role": "system",
+            "content": (
+                "You are a passage relevance ranker. "
+                "Given a question and a list of numbered passages, output only a "
+                "comma-separated list of passage indices ordered from most to least "
+                "relevant. Output nothing else — no explanation, no labels."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Question: {query}\n\n"
+                f"Passages:\n{numbered_passages}\n\n"
+                f"Return the {top_n} most relevant passage indices, "
+                f"comma-separated, most relevant first."
+            ),
+        },
+    ]
+
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=messages,
+            temperature=0,
+            max_tokens=60,
+        )
+        track_cost(response)
+        raw = response.choices[0].message.content or ""
+    except (RateLimitError, APIError) as e:
+        print(f"LLM re-rank failed ({e}); returning original order.")
+        return chunks[:top_n]
+
+    # Parse "2, 0, 5, 1, 3" → [2, 0, 5, 1, 3]
+    indices: list[int] = []
+    for part in re.split(r"[,\s]+", raw.strip()):
+        try:
+            idx = int(part)
+            if 0 <= idx < len(chunks) and idx not in indices:
+                indices.append(idx)
+        except ValueError:
+            continue
+
+    # If GPT returned fewer than top_n, pad with remaining chunks in original order
+    if len(indices) < top_n:
+        for i in range(len(chunks)):
+            if i not in indices:
+                indices.append(i)
+            if len(indices) == top_n:
+                break
+
+    reranked = []
+    for rank, idx in enumerate(indices[:top_n]):
+        chunk = dict(chunks[idx])
+        chunk["score"] = round(1.0 - rank / top_n, 3)  # rank-based score: 1.0 → best
+        reranked.append(chunk)
+
+    return reranked
+
+
+def retrieve(query, index, chunks, bm25=None, k=8, rerank=False):
     """
     Hybrid retrieval: FAISS (semantic) + BM25 (keyword) merged with RRF.
     Falls back to FAISS-only if bm25 is not provided.
+
+    If rerank=True, fetches 2*k candidates first, then re-ranks with GPT
+    (listwise) and returns the top k.
     """
-    faiss_ranked = _faiss_retrieve(query, index, chunks, k)
+    fetch_k = k * 2 if rerank else k
+
+    faiss_ranked = _faiss_retrieve(query, index, chunks, fetch_k)
 
     if bm25 is not None:
-        bm25_ranked = _bm25_retrieve(query, bm25, k)
+        bm25_ranked = _bm25_retrieve(query, bm25, fetch_k)
         merged = _reciprocal_rank_fusion(faiss_ranked, bm25_ranked)
-        top_indices = [idx for idx, _ in merged[:k]]
+        top_indices = [idx for idx, _ in merged[:fetch_k]]
     else:
         top_indices = [idx for idx, _, _ in faiss_ranked]
 
@@ -99,8 +179,11 @@ def retrieve(query, index, chunks, bm25=None, k=8):
             (s for i, s, _ in faiss_ranked if i == idx), 0.0
         )
         results.append(result)
-    return results
 
+    if rerank and results:
+        results = _rerank_chunks_llm(query, results, top_n=k)
+
+    return results
 
 # ── Generation ────────────────────────────────────────────────────────────────
 
@@ -110,7 +193,7 @@ def generate_answer(query, retrieved_chunks, max_retries=3):
         for chunk in retrieved_chunks
     ])
 
-    messages = [
+    messages: list[Any] = [
         {"role": "system", "content": (
             "You are a helpful regulatory assistant. Answer the question using "
             "the provided context passages. The answer may be spread across "
@@ -131,7 +214,7 @@ def generate_answer(query, retrieved_chunks, max_retries=3):
                 max_tokens=600
             )
             track_cost(response)
-            return response.choices[0].message.content
+            return response.choices[0].message.content or ""
         except RateLimitError:
             print(f"Rate limited — retrying in {2 ** attempt}s...")
             time.sleep(2 ** attempt)
@@ -161,8 +244,8 @@ def main():
     bm25 = build_bm25(chunks)
 
     print(f"\nQuery: {query}")
-    print("Retrieving (hybrid FAISS + BM25)...")
-    results = retrieve(query, index, chunks, bm25=bm25, k=8)
+    print("Retrieving (hybrid FAISS + BM25 → LLM re-rank)...")
+    results = retrieve(query, index, chunks, bm25=bm25, k=8, rerank=True)
 
     print("Generating answer...")
     answer = generate_answer(query, results)

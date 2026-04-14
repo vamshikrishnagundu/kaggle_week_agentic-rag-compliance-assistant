@@ -22,7 +22,7 @@ EXAMPLE_QUESTIONS = [
 print("Loading FAISS index and chunks...")
 INDEX, CHUNKS = load_index_and_chunks()
 BM25 = build_bm25(CHUNKS)
-print(f"✅ Loaded {len(CHUNKS)} chunks — hybrid retrieval ready.")
+print(f"✅ Loaded {len(CHUNKS)} chunks — hybrid retrieval + LLM re-ranking ready.")
 
 
 def format_sources(results: list) -> str:
@@ -43,7 +43,7 @@ def rag_chat(message: str, history: list):
     if not message.strip():
         return history, ""
 
-    results = retrieve(message, INDEX, CHUNKS, bm25=BM25, k=8)
+    results = retrieve(message, INDEX, CHUNKS, bm25=BM25, k=8, rerank=True)
     answer = generate_answer(message, results)
     reply_text = answer + format_sources(results)
 
