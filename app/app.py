@@ -1,4 +1,4 @@
-"""Gradio 3.x frontend for RAG Regulators — backed by the real FAISS + OpenAI pipeline."""
+"""Gradio 6.x frontend for RAG Regulators — backed by the real FAISS + OpenAI pipeline."""
 
 import os
 import sys
@@ -39,7 +39,7 @@ def format_sources(results: list) -> str:
 
 
 def rag_chat(message: str, history: list):
-    """Run the real RAG pipeline; history is list of [user, assistant] pairs (gradio 3)."""
+    """Run the real RAG pipeline. history is Gradio 6 messages format (list of dicts)."""
     if not message.strip():
         return history, ""
 
@@ -47,7 +47,10 @@ def rag_chat(message: str, history: list):
     answer = generate_answer(message, results)
     reply_text = answer + format_sources(results)
 
-    history = history + [[message, reply_text]]
+    history = history + [
+        {"role": "user", "content": message},
+        {"role": "assistant", "content": reply_text},
+    ]
     return history, ""
 
 
@@ -72,7 +75,7 @@ theme = gr.themes.Soft(
 
 
 def build_ui() -> gr.Blocks:
-    with gr.Blocks(title=APP_TITLE, theme=theme) as demo:
+    with gr.Blocks(title=APP_TITLE) as demo:
         gr.HTML("""
         <div style="
             display:flex; align-items:center; gap:14px;
@@ -131,4 +134,4 @@ def build_ui() -> gr.Blocks:
 
 
 if __name__ == "__main__":
-    build_ui().launch(server_name="127.0.0.1", server_port=7860)
+    build_ui().launch(server_name="127.0.0.1", server_port=7860, theme=theme)

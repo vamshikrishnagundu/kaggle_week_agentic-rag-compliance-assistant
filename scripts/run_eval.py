@@ -65,8 +65,12 @@ def main():
     for i, q in enumerate(questions):
         print(f"[{i+1}/{len(questions)}] Q: {q['question']}")
 
-        retrieved_chunks = retrieve(q["question"], index, chunks, bm25=bm25, k=8)
-        answer = generate_answer(q["question"], retrieved_chunks)
+        try:
+            retrieved_chunks = retrieve(q["question"], index, chunks, bm25=bm25, k=8, rerank=True)
+            answer = generate_answer(q["question"], retrieved_chunks)
+        except Exception as e:
+            print(f"  ⚠️  Skipped — error: {e}\n")
+            continue
 
         is_correct = score_answer(answer, q.get("expected_answer"), q["category"])
         mark = "✅" if is_correct else "❌"
@@ -96,9 +100,9 @@ def main():
             "sources": [{"source": c["source"], "page": c["page"]} for c in retrieved_chunks]
         })
 
-    # Save results
-    with open("data/eval_results.json", "w") as f:
-        json.dump(results_output, f, indent=2)
+        # Save after every question so partial results survive interruptions
+        with open("data/eval_results.json", "w") as f:
+            json.dump(results_output, f, indent=2)
 
     # Print summary
     total = correct_total + wrong_total

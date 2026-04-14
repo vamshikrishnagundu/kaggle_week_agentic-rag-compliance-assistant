@@ -141,10 +141,8 @@ def _rerank_chunks_llm(query: str, chunks: list, top_n: int) -> list:
                 break
 
     reranked = []
-    for rank, idx in enumerate(indices[:top_n]):
-        chunk = dict(chunks[idx])
-        chunk["score"] = round(1.0 - rank / top_n, 3)  # rank-based score: 1.0 → best
-        reranked.append(chunk)
+    for idx in indices[:top_n]:
+        reranked.append(dict(chunks[idx]))  # score stays as FAISS cosine similarity
 
     return reranked
 
