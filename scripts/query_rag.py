@@ -114,7 +114,7 @@ def _rerank_chunks_llm(query: str, chunks: list, top_n: int) -> list:
             model="gpt-4o-mini",
             messages=messages,
             temperature=0,
-            max_tokens=60,
+            max_tokens=200,
         )
         track_cost(response)
         raw = response.choices[0].message.content or ""
