@@ -47,10 +47,7 @@ def rag_chat(message: str, history: list):
     answer = generate_answer(message, results)
     reply_text = answer + format_sources(results)
 
-    history = history + [
-        {"role": "user", "content": message},
-        {"role": "assistant", "content": reply_text},
-    ]
+    history = history + [[message, reply_text]]
     return history, ""
 
 
@@ -134,4 +131,4 @@ def build_ui() -> gr.Blocks:
 
 
 if __name__ == "__main__":
-    build_ui().launch(server_name="127.0.0.1", server_port=7860, theme=theme)
+    build_ui().launch(server_name="127.0.0.1", server_port=7860)
