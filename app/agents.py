@@ -17,7 +17,7 @@ async def agent_1_internal_researcher(query: str, index=None, chunks=None, bm25=
             index, chunks = load_index_and_chunks()
             bm25 = build_bm25(chunks)
             
-        retrieved_chunks = retrieve(query, index, chunks, bm25=bm25, k=5, rerank=True)
+        retrieved_chunks = retrieve(query, index, chunks, bm25=bm25, k=8, rerank=True)
         # Using the synchronous generate_answer from our existing script for simplicity,
         # but we could rewrite it asynchronously if needed.
         answer = generate_answer(query, retrieved_chunks)
