@@ -54,12 +54,12 @@ def rag_chat(message: str, history: list):
     return history, ""
 
 
-theme = gr.themes.Soft(
+theme = gr.themes.Soft( # type: ignore
     primary_hue="slate",
     secondary_hue="blue",
     neutral_hue="slate",
-    font=[gr.themes.GoogleFont("IBM Plex Sans"), "ui-sans-serif", "sans-serif"],
-    font_mono=[gr.themes.GoogleFont("IBM Plex Mono"), "ui-monospace", "monospace"],
+    font=[gr.themes.GoogleFont("IBM Plex Sans"), "ui-sans-serif", "sans-serif"], # type: ignore
+    font_mono=[gr.themes.GoogleFont("IBM Plex Mono"), "ui-monospace", "monospace"], # type: ignore
 ).set(
     body_background_fill="#f8f9fb",
     block_background_fill="#ffffff",
