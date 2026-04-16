@@ -3,6 +3,8 @@ python-dotenv==1.2.1
 tiktoken==0.12.0
 faiss-cpu==1.13.0
 numpy==2.0.2
-gradio==4.44.1
+gradio
 PyMuPDF==1.26.5
 rank_bm25==0.2.2
+fastmcp==3.2.4
+ddgs>=9.13.1
