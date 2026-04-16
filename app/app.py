@@ -14,6 +14,7 @@ os.chdir(PROJECT_ROOT)
 
 import gradio as gr
 from scripts.query_rag import load_index_and_chunks, build_bm25, retrieve, generate_answer, get_embeddings
+from scripts.pdf_highlighter import create_highlighted_pdfs
 import numpy as np
 import faiss
 import re
@@ -179,6 +180,71 @@ def format_sources(results: list) -> str:
     return "\n".join(lines)
 
 
+def _open_pdfs_in_viewer(highlighted: list) -> None:
+    """Open each highlighted PDF in Preview (macOS).
+    The PDF contains only the retrieved pages, so Preview opens at page 1
+    which is already the highlighted content — no page navigation needed.
+    """
+    if sys.platform != "darwin":
+        return
+    for pdf_path, _src, _first_page in highlighted:
+        try:
+            r = subprocess.run(["open", "-a", "Preview", pdf_path], capture_output=True)
+            if r.returncode != 0:
+                print(f"[pdf] open failed (code {r.returncode}): {r.stderr.decode()}")
+            else:
+                print(f"[pdf] Opened highlighted extract for '{_src}' in Preview")
+        except Exception as e:
+            print(f"[pdf] Could not open file: {e}")
+
+
+def _pdf_source_panel_html(retrieved: list, highlighted: list) -> str:
+    """Build an HTML summary of which sources were retrieved and highlighted."""
+    if not retrieved:
+        return ""
+
+    # Collect unique (source, page) pairs in order
+    seen: set[tuple] = set()
+    rows: list[str] = []
+    for chunk in retrieved:
+        src = chunk.get("source", "?")
+        pg = chunk.get("page", "?")
+        key = (src, pg)
+        if key not in seen:
+            seen.add(key)
+            score = chunk.get("score", 0.0)
+            rows.append(
+                f"<tr><td style='padding:3px 10px;'>{src}</td>"
+                f"<td style='padding:3px 10px; text-align:center;'>p.{pg}</td>"
+                f"<td style='padding:3px 10px; text-align:center;'>{score:.2f}</td></tr>"
+            )
+
+    highlight_note = ""
+    if highlighted:
+        opened = ", ".join(s for _, s, _ in highlighted)
+        highlight_note = (
+            f"<p style='margin:8px 0 0; color:#1e7e34;'>"
+            f"✅ Highlighted PDF opened: <strong>{opened}</strong></p>"
+        )
+
+    return f"""
+<div style='border:1px solid #d0d7de; border-radius:6px; padding:12px;
+            background:#f6f8fa; font-size:0.85rem;'>
+  <strong>📚 Retrieved passages</strong>
+  <table style='border-collapse:collapse; margin-top:6px; width:100%;'>
+    <thead>
+      <tr style='background:#e9ecef;'>
+        <th style='padding:4px 10px; text-align:left;'>Source</th>
+        <th style='padding:4px 10px;'>Page</th>
+        <th style='padding:4px 10px;'>Score</th>
+      </tr>
+    </thead>
+    <tbody>{''.join(rows)}</tbody>
+  </table>
+  {highlight_note}
+</div>"""
+
+
 def _normalize_history(history: list) -> list:
     """Convert Gradio 6 ChatMessage objects to plain dicts for safe manipulation."""
     normalized = []
@@ -191,10 +257,12 @@ def _normalize_history(history: list) -> list:
     return normalized
 
 
-async def rag_chat(message: str, history: list, use_agentic: bool):
+async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf: bool):
     """Run the real RAG pipeline. history is Gradio 6 messages format."""
+    _no_pdf = ("", gr.update(visible=False))
+
     if not message.strip():
-        yield history, "", "", "", gr.update()
+        yield history, "", "", "", gr.update(), *_no_pdf
         return
 
     # Normalize history — Gradio 6 may pass ChatMessage objects (not dicts)
@@ -202,38 +270,46 @@ async def rag_chat(message: str, history: list, use_agentic: bool):
 
     history.append({"role": "user", "content": message})
     history.append({"role": "assistant", "content": "🔍 Searching internal corpus..."})
-    yield history, "", "", "", gr.update(visible=False)
+    yield history, "", "", "", gr.update(visible=False), *_no_pdf
 
     internal_ans, retrieved = await agent_1_internal_researcher(message, index=INDEX, chunks=CHUNKS, bm25=BM25)
-    
+
+    # --- PDF highlighting ---
+    highlighted = create_highlighted_pdfs(retrieved)
+    print(f"[pdf] highlighted={[(s, pg) for _, s, pg in highlighted]}, auto_open={auto_open_pdf}")
+    if auto_open_pdf and highlighted:
+        _open_pdfs_in_viewer(highlighted)
+    panel_html = _pdf_source_panel_html(retrieved, highlighted if auto_open_pdf else [])
+    _pdf_outputs = (panel_html, gr.update(visible=bool(panel_html)))
+
     if not use_agentic or Client is None:
         reply = internal_ans + format_sources(retrieved)
         history[-1]["content"] = reply
-        yield history, "", "", "", gr.update(visible=False)
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
         return
-        
+
     history[-1]["content"] = internal_ans + "\n\n---\n*🌐 Connecting to web agent for fact-checking...*"
-    yield history, "", "", "", gr.update(visible=False)
-    
+    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+
     try:
         mcp_client = Client(MCP_URL)
         async with mcp_client:
             history[-1]["content"] = internal_ans + "\n\n---\n*🌐 Web Agent is researching...*"
-            yield history, "", "", "", gr.update(visible=False)
-            
+            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+
             external_answer = await agent_2_external_fact_checker(message, internal_ans, mcp_client)
-            
+
             history[-1]["content"] = internal_ans + f"\n\n---\n*🌐 Web findings summary:*\n{external_answer}\n\n*🤖 Synthesizing final response...*"
-            yield history, "", "", "", gr.update(visible=False)
-            
+            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+
             final_response = await agent_3_synthesizer(message, internal_ans, external_answer)
             reply = final_response + format_sources(retrieved)
             history[-1]["content"] = reply
-            yield history, "", final_response, external_answer, gr.update(visible=True)
+            yield history, "", final_response, external_answer, gr.update(visible=True), *_pdf_outputs
     except Exception as e:
         reply = internal_ans + format_sources(retrieved) + f"\n\n*(Error connecting to Web Agent: {e}. Is the fastmcp server running?)*"
         history[-1]["content"] = reply
-        yield history, "", "", "", gr.update(visible=False)
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
 
 async def on_approve(filename: str, final_response: str):
     if not Client: return "FastMCP Client missing"
@@ -336,7 +412,9 @@ def build_ui() -> gr.Blocks:
             )
             send_btn = gr.Button("Send", variant="primary", scale=1, min_width=80)
 
-        use_agents_checkbox = gr.Checkbox(label="Enable Agentic Workflow (Web Fact-Checking)", value=False)
+        with gr.Row():
+            use_agents_checkbox = gr.Checkbox(label="Enable Agentic Workflow (Web Fact-Checking)", value=False)
+            auto_open_pdf_checkbox = gr.Checkbox(label="Auto-open source PDF with highlights", value=True)
         
         current_final_response = gr.State(value="")
         current_external_answer = gr.State(value="")
@@ -350,6 +428,10 @@ def build_ui() -> gr.Blocks:
                 approve_btn = gr.Button("Approve & Save Markdown", variant="primary")
                 update_db_btn = gr.Button("Update Vector DB queue & Save", variant="secondary")
                 reject_btn = gr.Button("Reject Draft", variant="stop")
+
+        with gr.Group(visible=False) as pdf_sources_panel:
+            gr.Markdown("### 🔍 Source Documents")
+            pdf_sources_html = gr.HTML(value="")
 
         with gr.Accordion("📄 Load a New PDF into the Database (via MCP)", open=False):
             gr.Markdown(
@@ -383,16 +465,12 @@ def build_ui() -> gr.Blocks:
         </p>
         """)
 
-        send_btn.click(
-            rag_chat, 
-            [msg_box, chatbot, use_agents_checkbox], 
-            [chatbot, msg_box, current_final_response, current_external_answer, hitl_panel]
-        )
-        msg_box.submit(
-            rag_chat, 
-            [msg_box, chatbot, use_agents_checkbox], 
-            [chatbot, msg_box, current_final_response, current_external_answer, hitl_panel]
-        )
+        _rag_inputs  = [msg_box, chatbot, use_agents_checkbox, auto_open_pdf_checkbox]
+        _rag_outputs = [chatbot, msg_box, current_final_response, current_external_answer,
+                        hitl_panel, pdf_sources_html, pdf_sources_panel]
+
+        send_btn.click(rag_chat, _rag_inputs, _rag_outputs)
+        msg_box.submit(rag_chat, _rag_inputs, _rag_outputs)
 
         approve_btn.click(on_approve, [filename_input, current_final_response], [hitl_status])
         update_db_btn.click(on_update_db, [filename_input, current_final_response, current_external_answer], [hitl_status])
