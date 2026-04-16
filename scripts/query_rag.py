@@ -147,7 +147,7 @@ def _rerank_chunks_llm(query: str, chunks: list, top_n: int) -> list:
     return reranked
 
 
-def retrieve(query, index, chunks, bm25=None, k=8, rerank=False):
+def retrieve(query, index, chunks, bm25=None, k=8, rerank=True):
     """
     Hybrid retrieval: FAISS (semantic) + BM25 (keyword) merged with RRF.
     Falls back to FAISS-only if bm25 is not provided.
@@ -198,7 +198,8 @@ def generate_answer(query, retrieved_chunks, max_retries=3):
             "multiple passages — synthesize them into a complete answer. "
             "Always cite which source and page your answer comes from. "
             "Only say 'I don't have enough information to answer this' if the "
-            "context contains absolutely no relevant information."
+            "context contains absolutely no relevant information. "
+            "Keep your answer concise: 2–3 sentences maximum."
         )},
         {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {query}"}
     ]
