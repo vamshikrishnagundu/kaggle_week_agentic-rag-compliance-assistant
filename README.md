@@ -9,14 +9,34 @@
 
 ## Project Description
 
-A RAG (Retrieval-Augmented Generation) application that answers questions about **GDPR**, the **EU AI Act**, and the **NIST AI Risk Management Framework** — with source citations and a web interface.
+An advanced **Multi-Agent RAG** (Retrieval-Augmented Generation) system that answers questions about **GDPR**, the **EU AI Act**, and the **NIST AI Risk Management Framework**. 
 
-The system:
-- Chunks and embeds a corpus of legal/regulatory documents using OpenAI embeddings
-- Indexes them with FAISS for fast similarity search
-- Retrieves relevant context for user questions and generates grounded answers via `gpt-4o-mini`
-- Cites the source document and page number for every answer
-- Handles out-of-scope questions gracefully
+The system has evolved from a simple RAG to a sophisticated pipeline featuring:
+- **Hybrid Retrieval**: Combines FAISS (semantic) and BM25 (keyword) search using Reciprocal Rank Fusion (RRF).
+- **LLM Re-ranking**: Uses `gpt-4o-mini` to perform listwise re-ranking of retrieved chunks for maximum precision.
+- **Multi-Agent Orchestration**: A three-agent team (Researcher, Fact-Checker, Synthesizer) that cross-references internal documents with live web data.
+- **MCP Integration**: A custom Model Context Protocol (MCP) server providing the system with tools for web search, dynamic PDF ingestion, and report generation.
+- **Human-in-the-Loop**: Interactive CLI for reviewing synthesized answers and dynamically updating the knowledge base.
+
+## Advanced Features
+
+### 1. Hybrid Search & Re-ranking
+We implemented a multi-stage retrieval pipeline in `scripts/query_rag.py`:
+1. **Stage 1 (Hybrid)**: Parallel search via FAISS (vector) and BM25 (BM25Okapi).
+2. **Stage 2 (Fusion)**: Merging results using Reciprocal Rank Fusion (RRF).
+3. **Stage 3 (LLM Re-rank)**: Top candidates are re-ordered by `gpt-4o-mini` before generation.
+
+### 2. Multi-Agent Pipeline (`app/agents.py`)
+- **Agent 1 (Internal Researcher)**: Deep dives into our indexed corpus of legal documents.
+- **Agent 2 (External Fact-Checker)**: Uses the MCP server to verify internal findings against the live web (DuckDuckGo).
+- **Agent 3 (Synthesizer)**: Merges internal and external knowledge into a grounded, comprehensive response.
+
+### 3. MCP Server & Tools (`app/mcp_server.py`)
+Our custom MCP server exposes several high-impact tools:
+- `search_web`: Live search via DuckDuckGo.
+- `load_pdf_to_database`: On-the-fly PDF extraction and chunking for the RAG system.
+- `create_markdown_report`: Automated report generation.
+- `add_to_database`: Direct injection of new facts into the retrieval queue.
 
 ## Getting Started
 
@@ -34,7 +54,7 @@ uv venv --python 3.12
 source .venv/bin/activate
 
 # Install dependencies
-uv pip install openai python-dotenv tiktoken faiss-cpu numpy gradio pymupdf
+uv pip install openai python-dotenv tiktoken faiss-cpu numpy gradio pymupdf rank_bm25 fastmcp duckduckgo_search
 ```
 
 ### Configuration
@@ -45,56 +65,24 @@ Create a `.env` file in the project root:
 OPENAI_API_KEY=sk-proj-...
 ```
 
-> ⚠️ Never commit your API key. `.env` is already in `.gitignore`.
+## Running the Advanced System
 
-### PDF Text Extraction
+The advanced system requires two terminals:
 
-Place your PDF files in `data/pdfs/`, then run:
-
+### Terminal 1: Start the MCP Server
 ```bash
-python scripts/extract.py data/pdfs -o data
+fastmcp run app/mcp_server.py:mcp --transport http --port 8000
 ```
 
-This will produce:
-- `data/corpus.json` — all extracted pages with metadata
-- `data/sample.json` — first 10 pages for quick review
-
-### Build the FAISS Index
-
-Run this **once** to embed your corpus and build the search index:
-
+### Terminal 2: Run the Multi-Agent CLI
 ```bash
-python scripts/index_data.py
+python app/main.py
 ```
 
-This creates:
-- `data/my_index.faiss` — the vector index
-- `data/chunks.json` — chunk metadata
-
-> 💡 Only one teammate needs to run this. Share `my_index.faiss` and `chunks.json` with the team.
-
-### Run the App
-
+### (Optional) Run the Web UI
+For the original single-agent web experience:
 ```bash
 python app/app.py
-```
-
-Then open [http://localhost:7860](http://localhost:7860) in your browser.
-
-### Run the Evaluation
-
-Test the system against your evaluation questions:
-
-```bash
-python scripts/run_eval.py
-```
-
-Results are saved to `data/eval_results.json`.
-
-### Query from the Command Line
-
-```bash
-python scripts/query_rag.py "What are the fines under GDPR?"
 ```
 
 ## Repository Structure
@@ -102,26 +90,27 @@ python scripts/query_rag.py "What are the fines under GDPR?"
 ```
 ├── README.md
 ├── .gitignore
-├── .env                      # ← your OpenAI API key (gitignored)
+├── .env                      # ← your OpenAI API key
 ├── cost_tracker.json         # ← auto-generated API cost log
-├── scripts/
-│   ├── extract.py            # PDF text extraction
-│   ├── index_data.py         # Chunk, embed, build FAISS index
-│   ├── query_rag.py          # Retrieve + generate (core RAG logic)
-│   ├── run_eval.py           # Run evaluation question set
-│   ├── cost_tracker.py       # API cost tracking utility
-│   └── EXTRACTION_REPORT.md  # Issues & notes from extraction
 ├── app/
+│   ├── main.py               # Interactive Multi-Agent CLI (Entry Point)
+│   ├── agents.py             # Agent definitions (Researcher, Fact-Checker, Synthesizer)
+│   ├── mcp_server.py         # Custom MCP server with search & ingestion tools
 │   └── app.py                # Gradio web interface
-├── data/                     # ← gitignored
-│   ├── pdfs/
-│   ├── corpus.json
-│   ├── chunks.json
-│   ├── my_index.faiss
-│   ├── questions.json
-│   └── eval_results.json
+├── scripts/
+│   ├── query_rag.py          # Core RAG logic (Hybrid Search + RRF + Re-ranking)
+│   ├── index_data.py         # Vector index construction
+│   ├── extract.py            # PDF text extraction & chunking
+│   ├── eval_runner.py        # Advanced evaluation runner
+│   ├── cost_tracker.py       # API cost tracking utility
+│   └── EXTRACTION_REPORT.md  # Extraction logs
+├── data/
+│   ├── pdfs/                 # Source documents
+│   ├── my_index.faiss        # Vector database
+│   ├── chunks.json           # Chunk metadata
+│   └── live_facts.json       # Dynamic facts queue for re-indexing
 ```
 
 ## Budget
 
-Team budget is **$5.00** shared across all projects. Costs are tracked automatically in `cost_tracker.json`.
+Team budget is **$5.00**. Current expenditure is logged in `cost_tracker.json`. Use of `gpt-4o-mini` for re-ranking and synthesis keeps operations cost-effective.
