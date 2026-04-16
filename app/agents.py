@@ -10,18 +10,20 @@ from scripts.query_rag import load_index_and_chunks, build_bm25, retrieve, gener
 
 aclient = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
-async def agent_1_internal_researcher(query: str) -> str:
+async def agent_1_internal_researcher(query: str, index=None, chunks=None, bm25=None):
     """Agent 1: Queries the existing RAG corpus for internal knowledge."""
     try:
-        index, chunks = load_index_and_chunks()
-        bm25 = build_bm25(chunks)
+        if index is None or chunks is None or bm25 is None:
+            index, chunks = load_index_and_chunks()
+            bm25 = build_bm25(chunks)
+            
         retrieved_chunks = retrieve(query, index, chunks, bm25=bm25, k=5, rerank=True)
         # Using the synchronous generate_answer from our existing script for simplicity,
         # but we could rewrite it asynchronously if needed.
         answer = generate_answer(query, retrieved_chunks)
-        return answer
+        return answer, retrieved_chunks
     except Exception as e:
-        return f"Error in internal research: {e}"
+        return f"Error in internal research: {e}", []
 
 async def agent_2_external_fact_checker(query: str, internal_answer: str, mcp_client) -> str:
     """Agent 2: Uses the MCP server to verify/update the internal answer with live web data."""
