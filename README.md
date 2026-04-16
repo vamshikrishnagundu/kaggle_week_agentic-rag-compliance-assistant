@@ -38,12 +38,6 @@ Our custom MCP server exposes several high-impact tools:
 - `create_markdown_report`: Automated report generation.
 - `add_to_database`: Direct injection of new facts into the retrieval queue.
 
-### 4. End-to-End Signal Bot (`app/signal_bot.py`)
-We integrated the Multi-Agent RAG pipeline into a live **Signal Messenger Bot**:
-- **Native Implementation**: Runs securely without Docker or REST wrappers using `signal-cli` directly via polling. 
-- **Agentic Toggles**: Users can text `/agentic on` (enables Web Search + Fact Checking) or `/agentic off` (fast local corpus only).
-- **Automated Routing**: Automatically intercepts messages, searches vectors, queries the MCP server, and sends final synthesized responses right to the user's phone.
-
 ## Getting Started
 
 ### Prerequisites

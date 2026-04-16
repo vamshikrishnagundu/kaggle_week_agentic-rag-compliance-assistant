@@ -7,4 +7,4 @@ gradio
 PyMuPDF==1.26.5
 rank_bm25==0.2.2
 fastmcp==3.2.4
-duckduckgo-search>=6.0.0
+ddgs>=9.13.1
