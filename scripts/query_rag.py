@@ -41,9 +41,12 @@ def get_embeddings(texts):
     return [item.embedding for item in response.data]
 
 
-def _faiss_retrieve(query, index, chunks, k):
-    """Vector search via FAISS."""
-    query_vec = np.array(get_embeddings([query])).astype("float32")
+def _faiss_retrieve(query, index, chunks, k, query_vec=None):
+    """Vector search via FAISS. Accepts a pre-computed query_vec to avoid re-embedding."""
+    if query_vec is None:
+        query_vec = np.array(get_embeddings([query])).astype("float32")
+    else:
+        query_vec = np.array(query_vec).astype("float32")
     faiss.normalize_L2(query_vec)
     scores, indices = index.search(query_vec, k)
     ranked = []
@@ -148,17 +151,19 @@ def _rerank_chunks_llm(query: str, chunks: list, top_n: int) -> list:
     return reranked
 
 
-def retrieve(query, index, chunks, bm25=None, k=8, rerank=True):
+def retrieve(query, index, chunks, bm25=None, k=8, rerank=True, query_vec=None):
     """
     Hybrid retrieval: FAISS (semantic) + BM25 (keyword) merged with RRF.
     Falls back to FAISS-only if bm25 is not provided.
 
     If rerank=True, fetches 2*k candidates first, then re-ranks with GPT
     (listwise) and returns the top k.
+
+    query_vec: optional pre-computed embedding (numpy array) to skip re-embedding.
     """
     fetch_k = k * 2 if rerank else k
 
-    faiss_ranked = _faiss_retrieve(query, index, chunks, fetch_k)
+    faiss_ranked = _faiss_retrieve(query, index, chunks, fetch_k, query_vec=query_vec)
 
     if bm25 is not None:
         bm25_ranked = _bm25_retrieve(query, bm25, fetch_k)

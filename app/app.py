@@ -245,6 +245,63 @@ def _pdf_source_panel_html(retrieved: list, highlighted: list) -> str:
 </div>"""
 
 
+def _status_bar_html(stage: str) -> str:
+    """
+    Returns an HTML progress indicator for embedding → searching → generating.
+    stage: 'embedding' | 'searching' | 'generating' | '' (hidden)
+    """
+    if not stage:
+        return ""
+
+    steps = [("embedding", "Embedding"), ("searching", "Searching"), ("generating", "Generating")]
+    order = [s[0] for s in steps]
+    active_idx = order.index(stage) if stage in order else -1
+
+    parts: list[str] = []
+    for i, (key, label) in enumerate(steps):
+        if i < active_idx:
+            # Completed — green checkmark
+            parts.append(
+                f'<span style="display:inline-flex;align-items:center;gap:5px;'
+                f'color:#16a34a;font-weight:600;">'
+                f'<svg width="14" height="14" viewBox="0 0 14 14" fill="none" style="flex-shrink:0">'
+                f'<circle cx="7" cy="7" r="6" fill="#16a34a"/>'
+                f'<path d="M4 7.2l2 2 4-4" stroke="white" stroke-width="1.5" '
+                f'stroke-linecap="round" stroke-linejoin="round"/></svg>{label}</span>'
+            )
+        elif i == active_idx:
+            # Active — spinning ring
+            parts.append(
+                f'<span style="display:inline-flex;align-items:center;gap:6px;'
+                f'color:#1e3a5f;font-weight:700;">'
+                f'<span style="width:14px;height:14px;border:2px solid #c7d7f0;'
+                f'border-top-color:#1e3a5f;border-radius:50%;'
+                f'animation:rag-spin 0.75s linear infinite;'
+                f'display:inline-block;flex-shrink:0;"></span>{label}</span>'
+            )
+        else:
+            # Pending — empty ring
+            parts.append(
+                f'<span style="display:inline-flex;align-items:center;gap:5px;color:#94a3b8;">'
+                f'<span style="width:14px;height:14px;border:2px solid #e2e8f0;border-radius:50%;'
+                f'display:inline-block;flex-shrink:0;"></span>{label}</span>'
+            )
+        if i < len(steps) - 1:
+            parts.append('<span style="color:#cbd5e1;margin:0 6px;font-size:0.7rem;">▶</span>')
+
+    inner = "".join(parts)
+    return (
+        '<style>@keyframes rag-spin{to{transform:rotate(360deg)}}</style>'
+        '<div style="display:flex;align-items:center;gap:2px;padding:9px 14px;'
+        'background:linear-gradient(90deg,#f0f4ff 0%,#f8f9fb 100%);'
+        'border:1px solid #c7d7f0;border-radius:8px;font-size:0.84rem;'
+        "font-family:'IBM Plex Sans',ui-sans-serif,sans-serif;"
+        'box-shadow:0 1px 3px rgba(30,58,95,0.07);margin-bottom:2px;">'
+        + inner
+        + '</div>'
+    )
+
+
 def _normalize_history(history: list) -> list:
     """Convert Gradio 6 ChatMessage objects to plain dicts for safe manipulation."""
     normalized = []
@@ -262,20 +319,36 @@ async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf
     _no_pdf = ("", gr.update(visible=False))
 
     if not message.strip():
-        yield history, "", "", "", gr.update(), *_no_pdf
+        yield history, "", "", "", gr.update(), *_no_pdf, ""
         return
 
     # Normalize history — Gradio 6 may pass ChatMessage objects (not dicts)
     history = _normalize_history(history)
-
     history.append({"role": "user", "content": message})
-    history.append({"role": "assistant", "content": "🔍 Searching internal corpus..."})
-    yield history, "", "", "", gr.update(visible=False), *_no_pdf
+    history.append({"role": "assistant", "content": "⏳ Processing your question…"})
 
     print(f"[rag_chat] query={message!r}  k={int(k)}")
-    internal_ans, retrieved = await agent_1_internal_researcher(message, index=INDEX, chunks=CHUNKS, bm25=BM25, k=int(k))
 
-    # --- PDF highlighting ---
+    # ── Stage 1: Embedding ────────────────────────────────────────────────────
+    yield history, "", "", "", gr.update(visible=False), *_no_pdf, _status_bar_html("embedding")
+    try:
+        query_vec = np.array(get_embeddings([message])).astype("float32")
+    except Exception as e:
+        history[-1]["content"] = f"❌ Embedding error: {e}"
+        yield history, "", "", "", gr.update(visible=False), *_no_pdf, ""
+        return
+
+    # ── Stage 2: Searching ────────────────────────────────────────────────────
+    history[-1]["content"] = "🔍 Searching internal corpus…"
+    yield history, "", "", "", gr.update(visible=False), *_no_pdf, _status_bar_html("searching")
+    try:
+        retrieved = retrieve(message, INDEX, CHUNKS, bm25=BM25, k=int(k), rerank=True, query_vec=query_vec)
+    except Exception as e:
+        history[-1]["content"] = f"❌ Retrieval error: {e}"
+        yield history, "", "", "", gr.update(visible=False), *_no_pdf, ""
+        return
+
+    # --- PDF highlighting (after search, before generate) ---
     highlighted = create_highlighted_pdfs(retrieved)
     print(f"[pdf] highlighted={[(s, pg) for _, s, pg in highlighted]}, auto_open={auto_open_pdf}")
     if auto_open_pdf and highlighted:
@@ -283,34 +356,45 @@ async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf
     panel_html = _pdf_source_panel_html(retrieved, highlighted if auto_open_pdf else [])
     _pdf_outputs = (panel_html, gr.update(visible=bool(panel_html)))
 
+    # ── Stage 3: Generating ───────────────────────────────────────────────────
+    history[-1]["content"] = "✏️ Generating answer…"
+    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, _status_bar_html("generating")
+    try:
+        internal_ans = generate_answer(message, retrieved)
+    except Exception as e:
+        history[-1]["content"] = f"❌ Generation error: {e}"
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
+        return
+
     if not use_agentic or Client is None:
         reply = internal_ans + format_sources(retrieved)
         history[-1]["content"] = reply
-        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
         return
 
+    # ── Agentic mode ─────────────────────────────────────────────────────────
     history[-1]["content"] = internal_ans + "\n\n---\n*🌐 Connecting to web agent for fact-checking...*"
-    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
 
     try:
         mcp_client = Client(MCP_URL)
         async with mcp_client:
             history[-1]["content"] = internal_ans + "\n\n---\n*🌐 Web Agent is researching...*"
-            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
 
             external_answer = await agent_2_external_fact_checker(message, internal_ans, mcp_client)
 
             history[-1]["content"] = internal_ans + f"\n\n---\n*🌐 Web findings summary:*\n{external_answer}\n\n*🤖 Synthesizing final response...*"
-            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
 
             final_response = await agent_3_synthesizer(message, internal_ans, external_answer)
             reply = final_response + format_sources(retrieved)
             history[-1]["content"] = reply
-            yield history, "", final_response, external_answer, gr.update(visible=True), *_pdf_outputs
+            yield history, "", final_response, external_answer, gr.update(visible=True), *_pdf_outputs, ""
     except Exception as e:
         reply = internal_ans + format_sources(retrieved) + f"\n\n*(Error connecting to Web Agent: {e}. Is the fastmcp server running?)*"
         history[-1]["content"] = reply
-        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
 
 async def on_approve(filename: str, final_response: str):
     if not Client: return "FastMCP Client missing"
@@ -403,6 +487,8 @@ def build_ui() -> gr.Blocks:
             ),
         )
 
+        status_bar = gr.HTML(value="", elem_id="rag-status-bar")
+
         with gr.Row():
             msg_box = gr.Textbox(
                 placeholder="Ask a question about GDPR, the EU AI Act, or the NIST AI RMF…",
@@ -473,7 +559,7 @@ def build_ui() -> gr.Blocks:
 
         _rag_inputs  = [msg_box, chatbot, use_agents_checkbox, auto_open_pdf_checkbox, k_slider]
         _rag_outputs = [chatbot, msg_box, current_final_response, current_external_answer,
-                        hitl_panel, pdf_sources_html, pdf_sources_panel]
+                        hitl_panel, pdf_sources_html, pdf_sources_panel, status_bar]
 
         send_btn.click(rag_chat, _rag_inputs, _rag_outputs)
         msg_box.submit(rag_chat, _rag_inputs, _rag_outputs)
