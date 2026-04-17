@@ -184,6 +184,90 @@ def retrieve(query, index, chunks, bm25=None, k=8, rerank=True):
 
     return results
 
+# ── Dynamic Prompt Selection ────────────────────────────────────────────────
+
+def detect_question_type(query: str) -> str:
+    """
+    Classifies the question into one of five types so the right
+    system prompt can be selected for generation.
+
+    Types: yes_no | factual | comparison | listing | open_ended
+    """
+    q = query.lower().strip()
+
+    # Yes/No questions
+    yes_no_starters = ("is ", "are ", "can ", "does ", "do ", "should ", "was ", "were ",
+                       "has ", "have ", "will ", "would ", "must ", "did ")
+    if q.startswith(yes_no_starters) or q.startswith(("is it", "are there")):
+        return "yes_no"
+
+    # Comparison questions
+    comparison_keywords = ("compare", "difference", "differ", "vs", "versus",
+                           "contrast", "similar", "both", "between")
+    if any(kw in q for kw in comparison_keywords):
+        return "comparison"
+
+    # Listing questions  
+    listing_keywords = ("what are the", "list", "enumerate", "name the",
+                        "which are", "what are all", "characteristics",
+                        "requirements", "steps", "functions", "principles")
+    if any(kw in q for kw in listing_keywords):
+        return "listing"
+
+    # Factual / specific number or definition questions
+    factual_keywords = ("how much", "how many", "how quickly", "how long",
+                        "when", "who", "define", "definition", "what is",
+                        "what does", "how do you define", "exactly")
+    if any(kw in q for kw in factual_keywords):
+        return "factual"
+
+    return "open_ended"
+
+
+# Prompt templates per question type
+_PROMPTS = {
+    "yes_no": (
+        "You are a precise regulatory assistant. "
+        "Start your answer with YES or NO on the very first word. "
+        "Then give a single sentence explaining why, citing the source and page. "
+        "Only say 'I don't have enough information to answer this' if the context "
+        "contains absolutely no relevant information."
+    ),
+    "factual": (
+        "You are a precise regulatory assistant. "
+        "Give the exact figure, date, or definition asked for — do not paraphrase it away. "
+        "Always cite the source document and page number. "
+        "Keep your answer to 1–2 sentences. "
+        "Only say 'I don't have enough information to answer this' if the context "
+        "contains absolutely no relevant information."
+    ),
+    "comparison": (
+        "You are a helpful regulatory assistant. "
+        "Structure your answer clearly: first describe what Framework/Law A says, "
+        "then what Framework/Law B says, then give a one-sentence synthesis. "
+        "Cite sources and page numbers for each point. "
+        "Only say 'I don't have enough information to answer this' if the context "
+        "contains absolutely no relevant information."
+    ),
+    "listing": (
+        "You are a precise regulatory assistant. "
+        "Return the complete list — do not omit any items mentioned in the context. "
+        "Format as a numbered or bullet list. "
+        "After the list, add one sentence citing the source and page. "
+        "Only say 'I don't have enough information to answer this' if the context "
+        "contains absolutely no relevant information."
+    ),
+    "open_ended": (
+        "You are a helpful regulatory assistant. Answer the question using "
+        "the provided context passages. The answer may be spread across "
+        "multiple passages — synthesize them into a complete answer. "
+        "Always cite which source and page your answer comes from. "
+        "Only say 'I don't have enough information to answer this' if the context "
+        "contains absolutely no relevant information. "
+        "Keep your answer concise: 2–3 sentences maximum."
+    ),
+}
+
 # ── Generation ────────────────────────────────────────────────────────────────
 
 def generate_answer(query, retrieved_chunks, max_retries=3):
@@ -192,16 +276,13 @@ def generate_answer(query, retrieved_chunks, max_retries=3):
         for chunk in retrieved_chunks
     ])
 
+    # ── Dynamic prompt: pick system instructions based on question type ──
+    q_type = detect_question_type(query)
+    system_prompt = _PROMPTS[q_type]
+    print(f"[Dynamic Prompt] Question type detected: '{q_type}'")
+
     messages: list[Any] = [
-        {"role": "system", "content": (
-            "You are a helpful regulatory assistant. Answer the question using "
-            "the provided context passages. The answer may be spread across "
-            "multiple passages — synthesize them into a complete answer. "
-            "Always cite which source and page your answer comes from. "
-            "Only say 'I don't have enough information to answer this' if the "
-            "context contains absolutely no relevant information. "
-            "Keep your answer concise: 2–3 sentences maximum."
-        )},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {query}"}
     ]
 

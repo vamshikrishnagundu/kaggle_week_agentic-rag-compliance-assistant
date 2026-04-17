@@ -214,3 +214,7 @@ data/
 
 # Cost tracker
 cost_tracker.json
+
+# Claude
+.claude/
+
