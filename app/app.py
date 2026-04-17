@@ -257,7 +257,7 @@ def _normalize_history(history: list) -> list:
     return normalized
 
 
-async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf: bool):
+async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf: bool, k: int = 8):
     """Run the real RAG pipeline. history is Gradio 6 messages format."""
     _no_pdf = ("", gr.update(visible=False))
 
@@ -272,7 +272,8 @@ async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf
     history.append({"role": "assistant", "content": "🔍 Searching internal corpus..."})
     yield history, "", "", "", gr.update(visible=False), *_no_pdf
 
-    internal_ans, retrieved = await agent_1_internal_researcher(message, index=INDEX, chunks=CHUNKS, bm25=BM25)
+    print(f"[rag_chat] query={message!r}  k={int(k)}")
+    internal_ans, retrieved = await agent_1_internal_researcher(message, index=INDEX, chunks=CHUNKS, bm25=BM25, k=int(k))
 
     # --- PDF highlighting ---
     highlighted = create_highlighted_pdfs(retrieved)
@@ -415,6 +416,11 @@ def build_ui() -> gr.Blocks:
         with gr.Row():
             use_agents_checkbox = gr.Checkbox(label="Enable Agentic Workflow (Web Fact-Checking)", value=False)
             auto_open_pdf_checkbox = gr.Checkbox(label="Auto-open source PDF with highlights", value=True)
+            k_slider = gr.Slider(
+                minimum=1, maximum=12, step=1, value=8,
+                label="k — chunks retrieved",
+                info="How many passages to retrieve and pass to the LLM",
+            )
         
         current_final_response = gr.State(value="")
         current_external_answer = gr.State(value="")
@@ -465,7 +471,7 @@ def build_ui() -> gr.Blocks:
         </p>
         """)
 
-        _rag_inputs  = [msg_box, chatbot, use_agents_checkbox, auto_open_pdf_checkbox]
+        _rag_inputs  = [msg_box, chatbot, use_agents_checkbox, auto_open_pdf_checkbox, k_slider]
         _rag_outputs = [chatbot, msg_box, current_final_response, current_external_answer,
                         hitl_panel, pdf_sources_html, pdf_sources_panel]
 

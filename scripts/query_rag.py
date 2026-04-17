@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import time
 from typing import Any
 import numpy as np
@@ -224,15 +225,144 @@ def generate_answer(query, retrieved_chunks, max_retries=3):
     return "Sorry, I encountered an error generating the answer. Please try again."
 
 
+# ── Side-by-side comparison ───────────────────────────────────────────────────
+
+def _parse_setting(s: str) -> dict:
+    """
+    Parse a setting string like 'k=5' or 'rerank=false' into a dict.
+    Supported keys: k (int), rerank (bool).
+    """
+    key, _, val = s.partition("=")
+    key = key.strip().lower()
+    val = val.strip().lower()
+    if key == "k":
+        return {"k": int(val)}
+    if key == "rerank":
+        return {"rerank": val not in ("false", "0", "no")}
+    raise ValueError(f"Unknown setting '{key}'. Supported: k, rerank")
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    """Hard-wrap text to `width` characters."""
+    lines = []
+    for raw_line in text.splitlines():
+        while len(raw_line) > width:
+            lines.append(raw_line[:width])
+            raw_line = raw_line[width:]
+        lines.append(raw_line)
+    return lines
+
+
+def _side_by_side(cols: list[list[str]], col_width: int) -> None:
+    """Print N columns of text side by side."""
+    sep = " | "
+    max_rows = max(len(c) for c in cols)
+    for i in range(max_rows):
+        parts = []
+        for j, col in enumerate(cols):
+            cell = col[i] if i < len(col) else ""
+            # last column: no padding needed
+            parts.append(f"{cell:<{col_width}}" if j < len(cols) - 1 else cell)
+        print(sep.join(parts))
+
+
+def run_comparison(query: str, index, chunks: list, bm25, settings_list: list[dict]) -> None:
+    """
+    Run `retrieve` + `generate_answer` for each settings dict and print
+    all results side by side.
+
+    Example settings_list:
+        [{"k": 3}, {"k": 5}]
+        [{"k": 8, "rerank": False}, {"k": 8, "rerank": True}]
+    """
+    term_width = shutil.get_terminal_size(fallback=(120, 40)).columns
+    n = len(settings_list)
+    # Each column gets an equal share minus separators (3 chars each)
+    col_width = max(30, (term_width - 3 * (n - 1)) // n)
+
+    label_lines: list[list[str]] = []
+    chunk_lines: list[list[str]] = []
+    answer_lines: list[list[str]] = []
+
+    for cfg in settings_list:
+        k = cfg.get("k", 8)
+        rerank = cfg.get("rerank", True)
+        label = f"k={k}  rerank={rerank}"
+
+        print(f"  Running [{label}] ...", flush=True)
+        results = retrieve(query, index, chunks, bm25=bm25, k=k, rerank=rerank)
+        answer = generate_answer(query, results)
+
+        # ── label column ─────────────────────────────────────────────────────
+        header = ["─" * col_width, label, "─" * col_width]
+        label_lines.append(header)
+
+        # ── chunks column ────────────────────────────────────────────────────
+        col: list[str] = []
+        for rank, r in enumerate(results, 1):
+            col += _wrap(f"#{rank} {r['source']} p.{r['page']} [{r['score']:.3f}]", col_width)
+            col += _wrap(f"    {r['text'][:120]}...", col_width)
+            col.append("")
+        chunk_lines.append(col)
+
+        # ── answer column ─────────────────────────────────────────────────────
+        answer_lines.append(_wrap(answer, col_width))
+
+    print(f"\nQuery: {query}\n")
+
+    print("=== RETRIEVED CHUNKS ===")
+    _side_by_side(label_lines, col_width)
+    print()
+    _side_by_side(chunk_lines, col_width)
+
+    print("\n=== ANSWERS ===")
+    _side_by_side(label_lines, col_width)
+    print()
+    _side_by_side(answer_lines, col_width)
+    print()
+
+
 # ── CLI entry point ───────────────────────────────────────────────────────────
 
 def main():
     import sys
-    if len(sys.argv) < 2:
-        print("Usage: python scripts/query_rag.py \"your question here\"")
+
+    args = sys.argv[1:]
+
+    # --compare mode: python query_rag.py "question" --compare k=3 k=8
+    if "--compare" in args:
+        compare_idx = args.index("--compare")
+        query = args[0] if args[0] != "--compare" else None
+        setting_strs = args[compare_idx + 1:]
+
+        if not query or not setting_strs:
+            print('Usage: python scripts/query_rag.py "question" --compare k=3 k=8')
+            print('       python scripts/query_rag.py "question" --compare rerank=false rerank=true')
+            return
+
+        try:
+            settings_list = [_parse_setting(s) for s in setting_strs]
+        except ValueError as e:
+            print(f"Error: {e}")
+            return
+
+        try:
+            index, chunks = load_index_and_chunks()
+        except Exception as e:
+            print(f"Error: {e}")
+            return
+
+        bm25 = build_bm25(chunks)
+        run_comparison(query, index, chunks, bm25, settings_list)
         return
 
-    query = sys.argv[1]
+    # ── normal single-query mode ──────────────────────────────────────────────
+    if not args:
+        print('Usage: python scripts/query_rag.py "your question here"')
+        print('       python scripts/query_rag.py "question" --compare k=3 k=8')
+        return
+
+    query = args[0]
 
     try:
         index, chunks = load_index_and_chunks()
