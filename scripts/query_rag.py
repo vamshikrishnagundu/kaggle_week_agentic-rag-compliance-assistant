@@ -151,7 +151,8 @@ def _rerank_chunks_llm(query: str, chunks: list, top_n: int) -> list:
     return reranked
 
 
-def retrieve(query, index, chunks, bm25=None, k=8, rerank=True, query_vec=None):
+def retrieve(query, index, chunks, bm25=None, k=8, rerank=True, query_vec=None,
+             return_candidates=False):
     """
     Hybrid retrieval: FAISS (semantic) + BM25 (keyword) merged with RRF.
     Falls back to FAISS-only if bm25 is not provided.
@@ -160,6 +161,10 @@ def retrieve(query, index, chunks, bm25=None, k=8, rerank=True, query_vec=None):
     (listwise) and returns the top k.
 
     query_vec: optional pre-computed embedding (numpy array) to skip re-embedding.
+
+    return_candidates: if True, returns (results, candidates) where candidates is
+    the full pre-rerank pool (up to 2*k chunks).  Useful for PDF page discovery
+    when the reranked top-k collapses to very few unique pages.
     """
     fetch_k = k * 2 if rerank else k
 
@@ -184,9 +189,13 @@ def retrieve(query, index, chunks, bm25=None, k=8, rerank=True, query_vec=None):
         )
         results.append(result)
 
+    candidates = results[:]   # pre-rerank pool (up to fetch_k entries)
+
     if rerank and results:
         results = _rerank_chunks_llm(query, results, top_n=k)
 
+    if return_candidates:
+        return results, candidates
     return results
 
 # ── Dynamic Prompt Selection ────────────────────────────────────────────────

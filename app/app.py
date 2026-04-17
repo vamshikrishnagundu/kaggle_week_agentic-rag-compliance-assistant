@@ -14,7 +14,7 @@ os.chdir(PROJECT_ROOT)
 
 import gradio as gr
 from scripts.query_rag import load_index_and_chunks, build_bm25, retrieve, generate_answer, get_embeddings
-from scripts.pdf_highlighter import create_highlighted_pdfs
+from scripts.pdf_highlighter import create_highlighted_pdfs, render_highlighted_pages_html
 import numpy as np
 import faiss
 import re
@@ -317,9 +317,10 @@ def _normalize_history(history: list) -> list:
 async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf: bool, k: int = 8):
     """Run the real RAG pipeline. history is Gradio 6 messages format."""
     _no_pdf = ("", gr.update(visible=False))
+    _empty_pages = ""   # placeholder until highlighted pages are ready
 
     if not message.strip():
-        yield history, "", "", "", gr.update(), *_no_pdf, ""
+        yield history, "", "", "", gr.update(), *_no_pdf, "", _empty_pages
         return
 
     # Normalize history — Gradio 6 may pass ChatMessage objects (not dicts)
@@ -330,71 +331,77 @@ async def rag_chat(message: str, history: list, use_agentic: bool, auto_open_pdf
     print(f"[rag_chat] query={message!r}  k={int(k)}")
 
     # ── Stage 1: Embedding ────────────────────────────────────────────────────
-    yield history, "", "", "", gr.update(visible=False), *_no_pdf, _status_bar_html("embedding")
+    yield history, "", "", "", gr.update(visible=False), *_no_pdf, _status_bar_html("embedding"), _empty_pages
     try:
         query_vec = np.array(get_embeddings([message])).astype("float32")
     except Exception as e:
         history[-1]["content"] = f"❌ Embedding error: {e}"
-        yield history, "", "", "", gr.update(visible=False), *_no_pdf, ""
+        yield history, "", "", "", gr.update(visible=False), *_no_pdf, "", _empty_pages
         return
 
     # ── Stage 2: Searching ────────────────────────────────────────────────────
     history[-1]["content"] = "🔍 Searching internal corpus…"
-    yield history, "", "", "", gr.update(visible=False), *_no_pdf, _status_bar_html("searching")
+    yield history, "", "", "", gr.update(visible=False), *_no_pdf, _status_bar_html("searching"), _empty_pages
     try:
-        retrieved = retrieve(message, INDEX, CHUNKS, bm25=BM25, k=int(k), rerank=True, query_vec=query_vec)
+        retrieved, highlight_candidates = retrieve(
+            message, INDEX, CHUNKS, bm25=BM25, k=int(k),
+            rerank=True, query_vec=query_vec, return_candidates=True
+        )
     except Exception as e:
         history[-1]["content"] = f"❌ Retrieval error: {e}"
-        yield history, "", "", "", gr.update(visible=False), *_no_pdf, ""
+        yield history, "", "", "", gr.update(visible=False), *_no_pdf, "", _empty_pages
         return
 
     # --- PDF highlighting (after search, before generate) ---
-    highlighted = create_highlighted_pdfs(retrieved)
+    # Use the broader pre-rerank candidate pool so more unique pages are included;
+    # the reranked `retrieved` is used only for the answer.
+    highlighted = create_highlighted_pdfs(highlight_candidates)
     print(f"[pdf] highlighted={[(s, pg) for _, s, pg in highlighted]}, auto_open={auto_open_pdf}")
     if auto_open_pdf and highlighted:
         _open_pdfs_in_viewer(highlighted)
     panel_html = _pdf_source_panel_html(retrieved, highlighted if auto_open_pdf else [])
     _pdf_outputs = (panel_html, gr.update(visible=bool(panel_html)))
+    pages_html = render_highlighted_pages_html(highlighted)
 
     # ── Stage 3: Generating ───────────────────────────────────────────────────
     history[-1]["content"] = "✏️ Generating answer…"
-    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, _status_bar_html("generating")
+    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, _status_bar_html("generating"), pages_html
     try:
         internal_ans = generate_answer(message, retrieved)
     except Exception as e:
         history[-1]["content"] = f"❌ Generation error: {e}"
-        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, "", pages_html
         return
 
     if not use_agentic or Client is None:
         reply = internal_ans + format_sources(retrieved)
         history[-1]["content"] = reply
-        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, "", pages_html
         return
 
     # ── Agentic mode ─────────────────────────────────────────────────────────
     history[-1]["content"] = internal_ans + "\n\n---\n*🌐 Connecting to web agent for fact-checking...*"
-    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
+    yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, "", pages_html
 
     try:
         mcp_client = Client(MCP_URL)
         async with mcp_client:
             history[-1]["content"] = internal_ans + "\n\n---\n*🌐 Web Agent is researching...*"
-            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
+            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, "", pages_html
 
             external_answer = await agent_2_external_fact_checker(message, internal_ans, mcp_client)
 
             history[-1]["content"] = internal_ans + f"\n\n---\n*🌐 Web findings summary:*\n{external_answer}\n\n*🤖 Synthesizing final response...*"
-            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
+            yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, "", pages_html
 
             final_response = await agent_3_synthesizer(message, internal_ans, external_answer)
             reply = final_response + format_sources(retrieved)
             history[-1]["content"] = reply
-            yield history, "", final_response, external_answer, gr.update(visible=True), *_pdf_outputs, ""
+            yield history, "", final_response, external_answer, gr.update(visible=True), *_pdf_outputs, "", pages_html
     except Exception as e:
         reply = internal_ans + format_sources(retrieved) + f"\n\n*(Error connecting to Web Agent: {e}. Is the fastmcp server running?)*"
         history[-1]["content"] = reply
-        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, ""
+        yield history, "", "", "", gr.update(visible=False), *_pdf_outputs, "", pages_html
 
 async def on_approve(filename: str, final_response: str):
     if not Client: return "FastMCP Client missing"
@@ -458,7 +465,8 @@ theme = gr.themes.Soft(
 
 
 def build_ui() -> gr.Blocks:
-    with gr.Blocks(title=APP_TITLE) as demo:
+    with gr.Blocks(title=APP_TITLE, theme=theme) as demo:
+        # ── Full-width header ─────────────────────────────────────────────────
         gr.HTML("""
         <div style="
             display:flex; align-items:center; gap:14px;
@@ -477,89 +485,115 @@ def build_ui() -> gr.Blocks:
         </div>
         """)
 
-        chatbot = gr.Chatbot(
-            label="",
-            show_label=False,
-            height=480,
-            avatar_images=(
-                None,
-                "https://em-content.zobj.net/source/twitter/376/balance-scale_2696-fe0f.png",
-            ),
-        )
-
-        status_bar = gr.HTML(value="", elem_id="rag-status-bar")
-
-        with gr.Row():
-            msg_box = gr.Textbox(
-                placeholder="Ask a question about GDPR, the EU AI Act, or the NIST AI RMF…",
-                show_label=False,
-                scale=8,
-                container=False,
-                autofocus=True,
-            )
-            send_btn = gr.Button("Send", variant="primary", scale=1, min_width=80)
-
-        with gr.Row():
-            use_agents_checkbox = gr.Checkbox(label="Enable Agentic Workflow (Web Fact-Checking)", value=False)
-            auto_open_pdf_checkbox = gr.Checkbox(label="Auto-open source PDF with highlights", value=True)
-            k_slider = gr.Slider(
-                minimum=1, maximum=12, step=1, value=8,
-                label="k — chunks retrieved",
-                info="How many passages to retrieve and pass to the LLM",
-            )
-        
-        current_final_response = gr.State(value="")
-        current_external_answer = gr.State(value="")
-
-        with gr.Group(visible=False) as hitl_panel:
-            gr.Markdown("### 🛠️ Human-in-the-Loop Actions")
-            with gr.Row():
-                filename_input = gr.Textbox(label="Save Filename", value="data/final_report.md", scale=2)
-                hitl_status = gr.Textbox(label="Action Status", interactive=False, scale=3)
-            with gr.Row():
-                approve_btn = gr.Button("Approve & Save Markdown", variant="primary")
-                update_db_btn = gr.Button("Update Vector DB queue & Save", variant="secondary")
-                reject_btn = gr.Button("Reject Draft", variant="stop")
-
-        with gr.Group(visible=False) as pdf_sources_panel:
-            gr.Markdown("### 🔍 Source Documents")
-            pdf_sources_html = gr.HTML(value="")
-
-        with gr.Accordion("📄 Load a New PDF into the Database (via MCP)", open=False):
-            gr.Markdown(
-                "Upload a PDF file. The MCP server will extract its text, chunk it, "
-                "and queue it in `data/live_facts.json`. "
-                "Then click **🔄 Re-index** below to instantly make it searchable."
-            )
-            with gr.Row():
-                pdf_upload = gr.File(
-                    label="Upload PDF",
-                    file_types=[".pdf"],
-                    scale=3,
+        with gr.Row(equal_height=False):
+            # ── Left column: chat interface ───────────────────────────────────
+            with gr.Column(scale=3):
+                chatbot = gr.Chatbot(
+                    label="",
+                    show_label=False,
+                    height=480,
+                    avatar_images=(
+                        None,
+                        "https://em-content.zobj.net/source/twitter/376/balance-scale_2696-fe0f.png",
+                    ),
                 )
-                pdf_status = gr.Textbox(label="PDF Load Status", interactive=False, scale=4)
-            pdf_upload_btn = gr.Button("📥 Extract & Queue PDF into Database", variant="primary")
 
-        with gr.Row():
-            reindex_btn = gr.Button("🔄 Re-index Live Facts into RAG", variant="secondary", size="sm")
-            reindex_status = gr.Textbox(label="Re-index Status", interactive=False, scale=4)
+                status_bar = gr.HTML(value="", elem_id="rag-status-bar")
 
-        with gr.Accordion("💡 Example questions", open=False):
-            gr.Examples(
-                examples=EXAMPLE_QUESTIONS,
-                inputs=msg_box,
-                label="",
-            )
+                with gr.Row():
+                    msg_box = gr.Textbox(
+                        placeholder="Ask a question about GDPR, the EU AI Act, or the NIST AI RMF…",
+                        show_label=False,
+                        scale=8,
+                        container=False,
+                        autofocus=True,
+                    )
+                    send_btn = gr.Button("Send", variant="primary", scale=1, min_width=80)
 
-        gr.HTML("""
-        <p style="text-align:center; font-size:0.78rem; color:#94a3b8; margin-top:12px;">
-            Powered by FAISS + OpenAI gpt-4o-mini · RAG Regulators Team
-        </p>
-        """)
+                with gr.Row():
+                    use_agents_checkbox = gr.Checkbox(label="Enable Agentic Workflow (Web Fact-Checking)", value=False)
+                    auto_open_pdf_checkbox = gr.Checkbox(label="Also open PDF in Preview (macOS)", value=False)
+                    k_slider = gr.Slider(
+                        minimum=1, maximum=12, step=1, value=8,
+                        label="k — chunks retrieved",
+                        info="How many passages to retrieve and pass to the LLM",
+                    )
 
+                current_final_response = gr.State(value="")
+                current_external_answer = gr.State(value="")
+
+                with gr.Group(visible=False) as hitl_panel:
+                    gr.Markdown("### 🛠️ Human-in-the-Loop Actions")
+                    with gr.Row():
+                        filename_input = gr.Textbox(label="Save Filename", value="data/final_report.md", scale=2)
+                        hitl_status = gr.Textbox(label="Action Status", interactive=False, scale=3)
+                    with gr.Row():
+                        approve_btn = gr.Button("Approve & Save Markdown", variant="primary")
+                        update_db_btn = gr.Button("Update Vector DB queue & Save", variant="secondary")
+                        reject_btn = gr.Button("Reject Draft", variant="stop")
+
+                with gr.Group(visible=False) as pdf_sources_panel:
+                    gr.Markdown("### 🔍 Source Documents")
+                    pdf_sources_html = gr.HTML(value="")
+
+                with gr.Accordion("📄 Load a New PDF into the Database (via MCP)", open=False):
+                    gr.Markdown(
+                        "Upload a PDF file. The MCP server will extract its text, chunk it, "
+                        "and queue it in `data/live_facts.json`. "
+                        "Then click **🔄 Re-index** below to instantly make it searchable."
+                    )
+                    with gr.Row():
+                        pdf_upload = gr.File(
+                            label="Upload PDF",
+                            file_types=[".pdf"],
+                            scale=3,
+                        )
+                        pdf_status = gr.Textbox(label="PDF Load Status", interactive=False, scale=4)
+                    pdf_upload_btn = gr.Button("📥 Extract & Queue PDF into Database", variant="primary")
+
+                with gr.Row():
+                    reindex_btn = gr.Button("🔄 Re-index Live Facts into RAG", variant="secondary", size="sm")
+                    reindex_status = gr.Textbox(label="Re-index Status", interactive=False, scale=4)
+
+                with gr.Accordion("💡 Example questions", open=False):
+                    gr.Examples(
+                        examples=EXAMPLE_QUESTIONS,
+                        inputs=msg_box,
+                        label="",
+                    )
+
+                gr.HTML("""
+                <p style="text-align:center; font-size:0.78rem; color:#94a3b8; margin-top:12px;">
+                    Powered by FAISS + OpenAI gpt-4o-mini · RAG Regulators Team
+                </p>
+                """)
+
+            # ── Right column: inline PDF viewer ──────────────────────────────
+            with gr.Column(scale=2, min_width=320):
+                gr.HTML("""
+                <div style="font-size:0.9rem;font-weight:700;color:#1e3a5f;
+                            padding:6px 0 10px;border-bottom:1px solid #e2e6ea;
+                            margin-bottom:8px;">
+                    📑 Source Pages
+                </div>
+                """)
+                pdf_pages_viewer = gr.HTML(
+                    value=(
+                        "<div style='"
+                        "height:calc(100vh - 180px);min-height:300px;"
+                        "overflow-y:auto;overflow-x:hidden;"
+                        "padding:60px 20px;box-sizing:border-box;"
+                        "color:#94a3b8;font-size:0.85rem;text-align:center;'>"
+                        "Highlighted source pages will appear here after your query."
+                        "</div>"
+                    ),
+                )
+
+        # ── Wire up events ────────────────────────────────────────────────────
         _rag_inputs  = [msg_box, chatbot, use_agents_checkbox, auto_open_pdf_checkbox, k_slider]
         _rag_outputs = [chatbot, msg_box, current_final_response, current_external_answer,
-                        hitl_panel, pdf_sources_html, pdf_sources_panel, status_bar]
+                        hitl_panel, pdf_sources_html, pdf_sources_panel, status_bar,
+                        pdf_pages_viewer]
 
         send_btn.click(rag_chat, _rag_inputs, _rag_outputs)
         msg_box.submit(rag_chat, _rag_inputs, _rag_outputs)

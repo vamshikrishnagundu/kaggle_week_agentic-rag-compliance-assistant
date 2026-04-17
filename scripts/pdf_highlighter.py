@@ -23,6 +23,7 @@ words that were removed during cleaning are simply skipped.
 import os
 import re
 import time
+import base64
 import tempfile
 from difflib import SequenceMatcher
 from typing import Optional
@@ -233,3 +234,70 @@ def _draw_page_marker(page: pymupdf.Page) -> None:
         page.draw_rect(strip, color=(1.0, 0.85, 0.0), fill=(1.0, 0.85, 0.0))
     except Exception:
         pass
+
+
+# ── UI rendering ──────────────────────────────────────────────────────────────
+
+def render_highlighted_pages_html(
+    highlighted: list[tuple[str, str, int]],
+    dpi: int = 150,
+) -> str:
+    """
+    Render every page from each highlighted PDF as an inline base64 PNG and
+    return an HTML string ready for a gr.HTML component.
+
+    Parameters
+    ----------
+    highlighted : list of (pdf_path, source_name, first_page_0idx)
+        As returned by create_highlighted_pdfs().
+    dpi : int
+        Render resolution.  150 is crisp enough for reading on-screen.
+    """
+    if not highlighted:
+        return ""
+
+    sections: list[str] = []
+    for pdf_path, src_name, _first_page in highlighted:
+        try:
+            doc = pymupdf.open(pdf_path)
+            page_imgs: list[str] = []
+            for page in doc:
+                mat = pymupdf.Matrix(dpi / 72, dpi / 72)
+                pix = page.get_pixmap(matrix=mat, alpha=False)
+                b64 = base64.b64encode(pix.tobytes("png")).decode()
+                page_imgs.append(
+                    f'<img src="data:image/png;base64,{b64}" '
+                    f'style="width:100%;border:1px solid #d0d7de;border-radius:4px;'
+                    f'margin-bottom:6px;display:block;" />'
+                )
+            doc.close()
+            if page_imgs:
+                sections.append(
+                    f'<div style="margin-bottom:14px;">'
+                    f'<div style="font-size:0.78rem;color:#64748b;font-weight:600;'
+                    f'margin-bottom:4px;word-break:break-all;">📄 {src_name}</div>'
+                    + "".join(page_imgs)
+                    + "</div>"
+                )
+        except Exception as exc:
+            print(f"[pdf_highlighter] Failed to render '{src_name}': {exc}")
+
+    if not sections:
+        return ""
+
+    return (
+        # Outer wrapper — fixed height with its own scrollbar so it works
+        # regardless of how Gradio nests its component divs.
+        '<div style="'
+        'height:calc(100vh - 180px);'
+        'min-height:300px;'
+        'overflow-y:auto;'
+        'overflow-x:hidden;'
+        'padding:4px 6px 4px 2px;'
+        'box-sizing:border-box;'
+        '">'
+        '<div style="font-size:0.9rem;font-weight:700;color:#1e3a5f;'
+        'margin-bottom:10px;">📑 Highlighted Source Pages</div>'
+        + "".join(sections)
+        + "</div>"
+    )
