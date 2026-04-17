@@ -49,8 +49,24 @@ def check_retrieval(expected_source, expected_pages, retrieved_chunks) -> bool:
     return False
 
 def main():
-    with open("data/questions.json") as f:
+    import argparse
+    parser = argparse.ArgumentParser(description="RAG Eval Runner")
+    parser.add_argument(
+        "--questions",
+        default="data/questions.json",
+        help="Path to questions JSON file (default: data/questions.json)"
+    )
+    parser.add_argument(
+        "--output",
+        default="data/eval_results.json",
+        help="Path to save eval results (default: data/eval_results.json)"
+    )
+    args = parser.parse_args()
+
+    print(f"Loading questions from: {args.questions}")
+    with open(args.questions) as f:
         questions = json.load(f)
+
 
     try:
         index, chunks = load_index_and_chunks()
@@ -133,7 +149,7 @@ def main():
             "fail_reason": None if is_correct else ("Generation error" if is_retrieval_hit else "Retrieval miss")
         })
 
-        with open("data/eval_results.json", "w") as f:
+        with open(args.output, "w") as f:
             json.dump(results_output, f, indent=2)
 
     total = correct_total + wrong_total
@@ -158,7 +174,7 @@ def main():
         if not r["correct"]:
             print(f" - [{r['category']}] {r['question']}\n   Reason: {r['fail_reason']}")
 
-    print(f"\nResults saved to data/eval_results.json")
+    print(f"\nResults saved to {args.output}")
 
 if __name__ == "__main__":
     main()

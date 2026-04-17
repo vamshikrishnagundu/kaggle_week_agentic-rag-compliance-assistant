@@ -46,7 +46,8 @@ def load_pdf_to_database(pdf_path: str) -> str:
     # This keeps the MCP server startup fast for all other tools
     if _PROJECT_ROOT not in sys.path:
         sys.path.insert(0, _PROJECT_ROOT)
-    from scripts.extract import extract_pdf, chunk_text  # noqa: PLC0415
+    from scripts.extract import extract_pdf  # noqa: PLC0415
+    from scripts.index_data import chunk_text  # noqa: PLC0415
 
     path = Path(pdf_path)
     if not path.exists():
