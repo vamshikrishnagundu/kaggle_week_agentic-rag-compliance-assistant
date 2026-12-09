@@ -4,7 +4,8 @@
 
 | Name | Role |
 |---|---|
-| Vamshikrishna Gundu | Architecture, MCP & Agentic Pipeline |
+| Vamshikrishna Gundu | System Architecture, AI Engineering & RAG Enhancement |
+| Amruth Ganta | MCP & Agentic Pipeline |
 | Vedant Rajput | Retrieval & Evaluation |
 | Nithya Niharika Kotcherla | Data Extraction & Chunking |
 | Rishi Varma Budime | Evaluation & Signal Integration |
