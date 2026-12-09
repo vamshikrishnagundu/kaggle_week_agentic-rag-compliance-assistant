@@ -4,7 +4,7 @@
 
 | Name | Role |
 |---|---|
-| Amruth Ganta | Architecture, MCP & Agentic Pipeline |
+| Vamshikrishna Gundu | Architecture, MCP & Agentic Pipeline |
 | Vedant Rajput | Retrieval & Evaluation |
 | Nithya Niharika Kotcherla | Data Extraction & Chunking |
 | Rishi Varma Budime | Evaluation & Signal Integration |
