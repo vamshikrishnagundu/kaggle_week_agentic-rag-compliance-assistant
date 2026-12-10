@@ -319,3 +319,21 @@ python scripts/query_rag.py "What are the GDPR fines?" --compare rerank=false re
 | Web search | `duckduckgo-search 8.1.1` |
 | Env management | `python-dotenv 1.2.1` |
 | Tokenisation | `tiktoken 0.12.0` |
+
+
+---
+
+## Technical Roadmap
+
+### Planned Enhancements
+
+- [ ] Cross-platform compatibility for Windows, Linux and macOS.
+- [ ] FastAPI-based REST API for external integrations.
+- [ ] Docker containerization and reproducible deployment.
+- [ ] Automated RAG evaluation and benchmarking.
+- [ ] Hybrid retrieval and reranking optimization.
+- [ ] Structured logging and system observability.
+- [ ] Automated testing and GitHub Actions CI/CD.
+- [ ] API authentication and secure configuration management.
+- [ ] Retrieval latency and LLM cost monitoring.
+
