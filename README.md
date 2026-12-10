@@ -186,12 +186,26 @@ Kaggle_week_Rag_Regulators/
 ### 1. Clone & Set Up Environment
 
 ```bash
-# Create and activate virtual environment (Python 3.12)
-uv venv --python 3.12
-source .venv/bin/activate    # macOS / Linux
+git clone https://github.com/vamshikrishnagundukaggle_week_agentic-rag-compliance-assistant.git
+cd kaggle_week_agentic-rag-compliance-assistant
+```
 
-# Install all dependencies
-pip install -r requirements.txt
+#### Windows (PowerShell)
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+#### macOS / Linux
+
+```bash
+uv venv --python 3.12
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
 ### 2. Configure Environment
