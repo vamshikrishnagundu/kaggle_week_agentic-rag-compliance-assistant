@@ -27,6 +27,7 @@ import base64
 import tempfile
 from difflib import SequenceMatcher
 from typing import Optional
+from html import escape
 
 import pymupdf
 
@@ -275,7 +276,7 @@ def render_highlighted_pages_html(
                 sections.append(
                     f'<div style="margin-bottom:14px;">'
                     f'<div style="font-size:0.78rem;color:#64748b;font-weight:600;'
-                    f'margin-bottom:4px;word-break:break-all;">📄 {src_name}</div>'
+                    f'margin-bottom:4px;word-break:break-all;">📄 {escape(src_name)}</div>'
                     + "".join(page_imgs)
                     + "</div>"
                 )
