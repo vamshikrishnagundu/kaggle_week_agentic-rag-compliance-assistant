@@ -218,3 +218,28 @@ cost_tracker.json
 # Claude
 .claude/
 
+# Additional environment configuration
+.env.*
+!.env.example
+
+# Windows system files
+Thumbs.db
+Desktop.ini
+
+# Generated vector indexes
+*.faiss
+
+# Gradio local artifacts
+.gradio/
+flagged/
+
+# Temporary files
+*.tmp
+*.temp
+
+# Local application logs
+logs/
+
+# Local IDE settings
+.vscode/
+.idea/
