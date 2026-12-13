@@ -76,16 +76,42 @@ def create_highlighted_pdfs(
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 def _find_pdf(source_name: str) -> Optional[str]:
-    exact = os.path.join(DATA_DIR, source_name)
-    if os.path.exists(exact):
-        return exact
+    """Resolve a valid PDF within the configured data directory."""
+    if not isinstance(source_name, str) or not source_name:
+        return None
+
+    if "/" in source_name or "\\" in source_name:
+        return None
+
+    if not source_name.lower().endswith(".pdf"):
+        return None
+
+    root = os.path.realpath(DATA_DIR)
+
     try:
-        lo = source_name.lower()
-        for fname in os.listdir(DATA_DIR):
-            if fname.lower() == lo and fname.lower().endswith(".pdf"):
-                return os.path.join(DATA_DIR, fname)
+        filenames = sorted(
+            os.listdir(root),
+            key=lambda name: name != source_name,
+        )
+
+        for filename in filenames:
+            if filename.lower() != source_name.lower():
+                continue
+
+            path = os.path.realpath(
+                os.path.join(root, filename)
+            )
+
+            if (
+                os.path.normcase(os.path.dirname(path))
+                == os.path.normcase(root)
+                and os.path.isfile(path)
+            ):
+                return path
+
     except OSError:
-        pass
+        return None
+
     return None
 
 
